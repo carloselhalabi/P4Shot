@@ -17,6 +17,10 @@ using namespace crowpanel10;
 
 P4Shot shot;
 
+// false: loop() calls shot.poll(), which sends a screenshot a piece at a time.
+// true:  a FreeRTOS task on core 0 does everything; loop() doesn't call poll().
+constexpr bool USE_TASK = false;
+
 // Fills a rectangle with one RGB565 color, one line at a time.
 static void fillRect(int x, int y, int w, int h, uint16_t color) {
   static uint16_t line[WIDTH];
@@ -69,11 +73,12 @@ void setup() {
   cfg.dpiPanel = panel;
   shot.begin(cfg, Serial);
   shot.onTap(onTap);
+  if (USE_TASK && !shot.startTask(0)) Serial.println("P4Shot task failed to start");
   Serial.println("Ready: send shot, tap X Y or info");
 }
 
 void loop() {
-  shot.poll();   // reads commands, and sends the next piece of a screenshot
+  if (!USE_TASK) shot.poll();   // reads commands, sends the next piece of a screenshot
   // ... your own work (LVGL, touch, sensors) keeps running during a screenshot ...
   delay(5);
 }

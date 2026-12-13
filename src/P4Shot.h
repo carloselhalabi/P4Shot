@@ -12,7 +12,8 @@
 //
 //  Non-blocking: a "shot" request copies the frame (a few ms), then sends it a
 //  small piece at a time from poll()/update(), so your loop, LVGL and touch
-//  keep running during the transfer. See README.md ("Non-blocking capture").
+//  keep running during the transfer. Or call startTask() and a FreeRTOS task
+//  (on the other core) does all of it. See README.md ("Non-blocking capture").
 //
 //  Works with Arduino-ESP32 3.x (pass any Stream, such as Serial) and with
 //  plain ESP-IDF (pass a write function and feed it received bytes).
@@ -23,6 +24,10 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #if __has_include(<esp_lcd_mipi_dsi.h>)
 #include <esp_lcd_mipi_dsi.h>
@@ -108,6 +113,15 @@ class P4Shot {
   // you; call it yourself if you use feed()/handleLine() instead of poll().
   void update();
 
+  // Option: let a FreeRTOS task do the work instead of poll()/update().
+  // With a Stream it also reads the commands, so don't call poll() any more
+  // (it does nothing once the task runs). Without a Stream, keep calling
+  // feed() from your own code; update() is then done by the task.
+  // Arduino's loop() runs on core 1, so core 0 keeps the two apart.
+  // Callbacks (onTap, onOtherLine) then run in the task.
+  bool startTask(int core = 0, UBaseType_t priority = 2, uint32_t stackBytes = 4096);
+  bool taskRunning() const { return task_ != nullptr; }
+
   // Feed received bytes yourself (ESP-IDF, or if you read the port yourself).
   void feed(const uint8_t* data, size_t len);
   void feed(char c);
@@ -141,6 +155,15 @@ class P4Shot {
  private:
   enum class State : uint8_t { Idle, Pixels, Done };
 
+  // Takes the lock only once startTask() has made one
+  struct Guard {
+    explicit Guard(SemaphoreHandle_t m) : m_(m) { if (m_) xSemaphoreTakeRecursive(m_, portMAX_DELAY); }
+    ~Guard() { if (m_) xSemaphoreGiveRecursive(m_); }
+    SemaphoreHandle_t m_;
+  };
+  static void taskMain(void* self);
+  void readStream();
+
   const void* frameBuffer() const;
   void reply(const char* s);     // a text line, now or after the current shot
   void queue(const char* s);
@@ -163,6 +186,9 @@ class P4Shot {
 
   uint16_t tapX_ = 0, tapY_ = 0;
   uint32_t tapUntilMs_ = 0;
+  mutable portMUX_TYPE tapMux_ = portMUX_INITIALIZER_UNLOCKED;   // tap fields, read from the touch code
+  SemaphoreHandle_t lock_ = nullptr;   // everything else, once a task runs
+  TaskHandle_t task_ = nullptr;
   bool tapPending_ = false;
 
   char line_[64];

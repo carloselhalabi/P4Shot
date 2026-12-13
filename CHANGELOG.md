@@ -15,6 +15,8 @@ All notable changes to this project are listed here. The format follows
   time from `poll()`/`update()`, so the loop, LVGL and touch keep running.
   Replies that arrive meanwhile are held until the picture ends.
   `sendScreenshot()` keeps the blocking behavior for those who want it.
+- Optional FreeRTOS task (`startTask()`) that reads commands and sends
+  screenshots on its own core, so the transfer doesn't depend on loop timing.
 - Pretend taps from the PC (`tap X Y [ms]`), with a plain callback or the
   `P4Shot_lvgl.h` helper for LVGL 8/9.
 - `info` command and configurable command words.

@@ -20,6 +20,8 @@ static constexpr uint8_t kZeroSpaceLimit = 20;
 static constexpr size_t kBlindPiece = 64;
 
 P4Shot::~P4Shot() {
+  if (task_) vTaskDelete(task_);
+  if (lock_) vSemaphoreDelete(lock_);
   if (snap_) heap_caps_free(snap_);
 }
 
@@ -52,21 +54,59 @@ bool P4Shot::begin(const Config& cfg, Stream& io) {
   return begin(cfg, streamWrite, &io, streamSpace);
 }
 
-void P4Shot::poll() {
-  if (stream_) {
-    // Read at most one line's worth per call, so a flood of input can't stall the loop
-    for (int i = 0; i < int(sizeof line_) && stream_->available() > 0; ++i) {
-      int c = stream_->read();
-      if (c < 0) break;
-      feed(char(c));
-    }
+void P4Shot::readStream() {
+  if (!stream_) return;
+  // Read at most one line's worth per call, so a flood of input can't stall the loop
+  for (int i = 0; i < int(sizeof line_) && stream_->available() > 0; ++i) {
+    int c = stream_->read();
+    if (c < 0) break;
+    feed(char(c));
   }
+}
+
+void P4Shot::poll() {
+  if (task_) return;   // the task does it
+  readStream();
   update();
 }
+#else
+void P4Shot::readStream() {}
 #endif
 
 void P4Shot::update() {
+  Guard g(lock_);
   if (busy()) pump(cfg_.maxBytesPerUpdate, false);
+}
+
+// ---- Task option ---------------------------------------------------------------------
+
+bool P4Shot::startTask(int core, UBaseType_t priority, uint32_t stackBytes) {
+  if (task_) return true;
+  if (!lock_) lock_ = xSemaphoreCreateRecursiveMutex();
+  if (!lock_) return false;
+  BaseType_t ok;
+  if (core < 0 || core >= portNUM_PROCESSORS)
+    ok = xTaskCreate(taskMain, "p4shot", stackBytes, this, priority, &task_);
+  else
+    ok = xTaskCreatePinnedToCore(taskMain, "p4shot", stackBytes, this, priority, &task_, core);
+  if (ok != pdPASS) task_ = nullptr;
+  return task_ != nullptr;
+}
+
+void P4Shot::taskMain(void* arg) {
+  P4Shot* self = static_cast<P4Shot*>(arg);
+  for (;;) {
+    size_t sent = 0;
+    {
+      Guard g(self->lock_);
+      self->readStream();
+      // Send what fits without waiting if the port can tell us; otherwise
+      // let the write wait (that only pauses this task, not your loop).
+      if (self->busy()) sent = self->pump(self->cfg_.maxBytesPerUpdate, self->space_ == nullptr);
+    }
+    // Idle: check for commands every 10 ms. Sending: let others run briefly.
+    vTaskDelay(sent ? 1 : pdMS_TO_TICKS(10));
+  }
 }
 
 void P4Shot::feed(const uint8_t* data, size_t len) {
@@ -81,6 +121,7 @@ void P4Shot::feed(char c) {
   if (lineLen_ == 0) return;          // empty line, or the \n of a \r\n
   line_[lineLen_] = 0;
   lineLen_ = 0;
+  Guard g(lock_);
   if (!handleLine(line_) && lineFn_) lineFn_(lineCtx_, line_);
 }
 
@@ -95,6 +136,7 @@ static const char* matchWord(const char* line, const char* word) {
 }
 
 bool P4Shot::handleLine(const char* line) {
+  Guard g(lock_);
   while (*line == ' ') ++line;
   const char* args;
   char buf[64];
@@ -119,10 +161,12 @@ bool P4Shot::handleLine(const char* line) {
     }
     // The tap takes effect at once, even during a screenshot; only the
     // "TAP" reply waits until the picture has been sent.
+    portENTER_CRITICAL(&tapMux_);
     tapX_ = uint16_t(x);
     tapY_ = uint16_t(y);
     tapUntilMs_ = nowMs() + uint32_t(ms);
     tapPending_ = true;
+    portEXIT_CRITICAL(&tapMux_);
     if (tapFn_) tapFn_(tapCtx_, tapX_, tapY_, uint16_t(ms));
     snprintf(buf, sizeof buf, "TAP %d %d %d\n", x, y, ms);
     reply(buf);
@@ -132,10 +176,15 @@ bool P4Shot::handleLine(const char* line) {
 }
 
 bool P4Shot::tapActive(uint16_t& x, uint16_t& y) const {
-  if (!tapPending_ || int32_t(nowMs() - tapUntilMs_) >= 0) return false;
-  x = tapX_;
-  y = tapY_;
-  return true;
+  const uint32_t now = nowMs();
+  portENTER_CRITICAL(&tapMux_);
+  bool on = tapPending_ && int32_t(now - tapUntilMs_) < 0;
+  if (on) {
+    x = tapX_;
+    y = tapY_;
+  }
+  portEXIT_CRITICAL(&tapMux_);
+  return on;
 }
 
 const void* P4Shot::frameBuffer() const {
@@ -184,6 +233,7 @@ void P4Shot::reply(const char* s) {
 // ---- Screenshots ---------------------------------------------------------------------
 
 bool P4Shot::startScreenshot() {
+  Guard g(lock_);
   if (busy()) return false;
   const uint8_t* fb = static_cast<const uint8_t*>(frameBuffer());
   if (!fb) {
@@ -209,6 +259,7 @@ bool P4Shot::startScreenshot() {
 }
 
 bool P4Shot::sendScreenshot() {
+  Guard g(lock_);
   if (!busy() && !startScreenshot()) return false;
   pump(SIZE_MAX, true);
   return true;

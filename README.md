@@ -200,6 +200,30 @@ To get the most out of it:
   1024 bytes take about 90 ms, so lower it (for example to 128) if your loop
   must stay snappy, or pass a `WriteSpaceFn` to `begin()`.
 
+### Option: a background task
+
+If your loop is slow or irregular (long LVGL redraws, blocking sensor reads),
+let a FreeRTOS task do the work instead:
+
+```cpp
+shot.begin(cfg, Serial);
+shot.startTask(0);       // core 0; Arduino's loop() runs on core 1
+// ...and don't call shot.poll() in loop() any more
+```
+
+The task reads the commands, starts screenshots and sends them, so the transfer
+speed no longer depends on how often your loop runs. Things to know:
+
+- `startTask(core, priority, stackBytes)` defaults to core 0, priority 2 and a
+  4 KB stack. Pass `-1` as the core to let FreeRTOS choose.
+- `onTap` and `onOtherLine` callbacks then run in the task, not in `loop()`.
+  Keep them short and don't call LVGL from them (LVGL is not thread-safe).
+  `tapActive()` and `p4shot::lvglTap()` are safe to call from your LVGL code.
+- Without a Stream (ESP-IDF), keep calling `feed()` from your receive code; the
+  task does the `update()` part. A `feed()` may then wait while the task writes
+  one piece (up to `maxBytesPerUpdate` bytes) if you gave no `WriteSpaceFn`.
+- The rule about not printing to the port during a screenshot still applies.
+
 `sendScreenshot()` is still there if you want the old behavior: it sends the
 whole picture before returning, and your loop and touch stop meanwhile.
 
@@ -288,11 +312,14 @@ PowerShell: `$env:P4SHOT_PORT = "COM4"`. Bash: `export P4SHOT_PORT=/dev/ttyUSB0`
   or any other terminal before running `p4shot`.
 - **Speed.** The transfer time is set by the link. At 115200 baud a serial link
   moves about 11.5 KB/s. Run-length encoding makes flat UI areas very small, so a
-  typical 1024x600 UI takes about 9 s, while a photo-like screen can take much
+  typical 1024x600 UI takes about 9 to 14 s, while a photo-like screen can take much
   longer (worst case about 3.7 MB for 1024x600 RGB565, over 5 minutes). Faster
   options:
-  - Raise the baud rate on both sides (`Serial.begin(460800)` and `-b 460800`).
-    Check what your USB-serial chip handles reliably.
+  - Raise the baud rate on both sides (`Serial.begin(460800)` and `-b 460800`,
+    or `P4SHOT_BAUD=460800`). That is four times faster, so a capture that takes
+    about 14 s at 115200 drops to about 3 to 4 s. Check what your USB-serial chip
+    handles reliably: the CH340 on the CrowPanel works at 460800 but drops bytes
+    at 921600.
   - Use native USB (USB Serial/JTAG or USB CDC). The baud setting is ignored there
     and transfers run at USB speed.
 - **The board keeps running while sending.** See
@@ -363,7 +390,9 @@ Firmware from before this library (the CrowPanel bench firmware) sends
 | --- | --- |
 | `begin(cfg, stream)` | Arduino: answer on this Stream. Returns false if the size is missing. |
 | `begin(cfg, writeFn, ctx, spaceFn)` | Any framework: answer through this function. `spaceFn` (optional) says how many bytes it can take without waiting. |
-| `poll()` | Arduino: read and handle waiting bytes from the Stream, then `update()`. Returns quickly. |
+| `poll()` | Arduino: read and handle waiting bytes from the Stream, then `update()`. Returns quickly. Does nothing once a task runs. |
+| `startTask(core, prio, stack)` | Do the work in a FreeRTOS task instead of `poll()`/`update()`. |
+| `taskRunning()` | True once `startTask()` succeeded. |
 | `update()` | Send the next piece of a screenshot in progress. `poll()` calls it for you. |
 | `feed(data, len)`, `feed(c)` | Hand over received bytes yourself. |
 | `handleLine(line)` | Handle one line. Returns true if it was a P4Shot command. |
