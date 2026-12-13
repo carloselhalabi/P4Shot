@@ -1,0 +1,5 @@
+version: "1.0.0"
+description: Screenshots and fake taps over a serial link for ESP32-P4 MIPI-DSI screens (esp_lcd DPI)
+url: https://github.com/OWNER/p4-screenshot
+dependencies:
+  idf: ">=5.3"

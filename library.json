@@ -1,0 +1,11 @@
+{
+  "name": "P4Shot",
+  "version": "1.0.0",
+  "description": "Screenshots and fake taps over USB serial for ESP32-P4 MIPI-DSI screens (ESP-IDF esp_lcd DPI). RGB565 and RGB888, optional LVGL helper, PC tool saves PNG.",
+  "keywords": ["esp32-p4", "mipi-dsi", "screenshot", "lvgl", "esp_lcd", "display", "testing"],
+  "repository": { "type": "git", "url": "https://github.com/OWNER/p4-screenshot.git" },
+  "frameworks": ["arduino", "espidf"],
+  "platforms": ["espressif32"],
+  "headers": ["P4Shot.h", "P4Shot_lvgl.h"],
+  "export": { "exclude": ["host/*", "examples/*/.pio"] }
+}

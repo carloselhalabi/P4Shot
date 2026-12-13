@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "p4shot"
+version = "1.0.0"
+description = "Save screenshots from ESP32-P4 MIPI-DSI screens running P4Shot firmware, over a serial port"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+dependencies = ["pyserial>=3.4"]
+
+[project.scripts]
+p4shot = "p4shot:main"
+
+[tool.setuptools]
+package-dir = { "" = "host" }
+py-modules = ["p4shot"]

@@ -1,0 +1,25 @@
+# PlatformIO / Arduino build output
+.pio/
+.pioenvs/
+.piolibdeps/
+build/
+*.bin
+*.elf
+# ESP-IDF
+sdkconfig
+sdkconfig.old
+managed_components/
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+dist/
+# Screenshots you take while testing
+*.png
+!docs/*.png
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
