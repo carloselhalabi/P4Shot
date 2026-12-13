@@ -81,7 +81,7 @@ previous screenshot was still being transferred.*
 **PlatformIO:** add it to `lib_deps` in `platformio.ini`:
 
 ```ini
-lib_deps = https://github.com/OWNER/p4-screenshot.git
+lib_deps = https://github.com/carloselhalabi/P4Shot.git
 ```
 
 **ESP-IDF:** copy or clone this folder into your project's `components/`
