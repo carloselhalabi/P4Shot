@@ -173,10 +173,23 @@ class Link:
                 time.sleep(self.char_delay)
         self.s.flush()
 
-    def read_line_starting(self, prefixes, what):
+    def request(self, command, prefixes, what):
+        """Sends a command and waits for its reply line. If nothing comes back
+        within 2 s, sends it once more: a board that was just reset or flashed
+        (opening the port can reset some boards) misses the first command while
+        it boots."""
+        self.send(command)
+        return self.read_line_starting(prefixes, what, resend=command)
+
+    def read_line_starting(self, prefixes, what, resend=None):
         """Skips the board's other output until a line starts with one of prefixes."""
-        deadline = time.monotonic() + self.timeout
+        start = time.monotonic()
+        deadline = start + self.timeout
+        retry_at = start + min(2.0, self.timeout / 2) if resend else None
         while time.monotonic() < deadline:
+            if retry_at is not None and time.monotonic() >= retry_at:
+                retry_at = None
+                self.send(resend)
             line = self.s.readline()
             if not line:
                 continue
@@ -212,24 +225,29 @@ class Link:
             if n["pixels"] >= total_pixels:
                 if show_progress:
                     sys.stderr.write("\n")
-                return bytes(buf[:n["pos"]])
+                return bytes(buf[:n["pos"]]), bytes(buf[n["pos"]:])
 
 
 def take_shot(link, out_path, swap_rb=False, show_progress=True):
     link.s.reset_input_buffer()
     t0 = time.monotonic()
-    link.send("shot")
-    header = link.read_line_starting([b"SHOT"], "SHOT reply")
+    header = link.request("shot", [b"SHOT"], "SHOT reply")
     w, h, fmt = parse_shot_header(header)
     step = 3 if fmt == "RGB565" else 4
     state = {"pos": 0, "pixels": 0, "step": step}
-    data = link.read_exact(state, w * h, show_progress)
+    data, rest = link.read_exact(state, w * h, show_progress)
     rgb, _ = decode_rle(data, w, h, fmt, swap_rb)
-    # Swallow the END marker so the next command starts clean
-    try:
-        link.read_line_starting([b"END"], "END marker")
-    except P4ShotError:
-        pass
+    # Swallow the END marker so the next command starts clean. It usually
+    # arrived together with the last pixels; only wait for it if it didn't.
+    if b"END" not in rest:
+        saved = link.timeout
+        link.timeout = min(saved, 2.0)
+        try:
+            link.read_line_starting([b"END"], "END marker")
+        except P4ShotError:
+            pass
+        finally:
+            link.timeout = saved
     write_png(out_path, w, h, rgb)
     return w, h, fmt, time.monotonic() - t0
 
@@ -318,15 +336,14 @@ def main(argv=None):
         link = Link(port, cfg["baud"], cfg["timeout"], args.char_delay)
         try:
             if args.info:
-                link.send("info")
-                print(link.read_line_starting([b"P4SHOT"], "info reply").decode("ascii", "replace"))
+                print(link.request("info", [b"P4SHOT"], "info reply").decode("ascii", "replace"))
                 return 0
             for i in range(1, args.count + 1):
                 start = time.monotonic()
                 if args.tap:
                     x, y = args.tap
-                    link.send(f"tap {x} {y}" + (f" {args.tap_ms}" if args.tap_ms else ""))
-                    link.read_line_starting([b"TAP"], "tap reply")
+                    link.request(f"tap {x} {y}" + (f" {args.tap_ms}" if args.tap_ms else ""),
+                                 [b"TAP"], "tap reply")
                     time.sleep(args.settle)
                 path = numbered(cfg["out"], i, args.count)
                 w, h, fmt, secs = take_shot(link, path, args.swap_rb, not args.quiet)

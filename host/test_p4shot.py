@@ -217,6 +217,7 @@ class TakeShot(unittest.TestCase):
         self.assertEqual(rgb[:3], b"\x00\xff\x00")
         self.assertEqual(rgb[-3:], b"\xff\xff\xff")
         self.assertEqual(link.s.sent, b"shot\n")
+        self.assertEqual(link.s.pos, len(reply), "END marker should be consumed")
 
     def test_board_error(self):
         link = p4shot.Link.__new__(p4shot.Link)

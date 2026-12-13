@@ -23,5 +23,7 @@ All notable changes to this project are listed here. The format follows
 - `p4shot` PC tool (Python 3.8+, pyserial): port auto-detection, environment
   variable defaults, `--tap`, `--count`/`--interval`, PNG output with no extra
   libraries.
+- The PC tool resends a command once if the board doesn't answer within 2 s
+  (a board that was just reset or flashed misses the first command).
 - Example for the Elecrow CrowPanel Advanced 10.1" (ESP32-P4).
 - Unit tests for the decoder, PNG writer and settings.

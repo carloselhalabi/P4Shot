@@ -14,11 +14,16 @@ It is handy for documentation, bug reports, and automated UI checks
 board-specific code: you give it the panel handle and the screen size.
 
 ```
-$ python host/p4shot.py -p COM4 --tap 120 570 -o settings.png
+$ python host/p4shot.py -p COM4 --tap 450 200 -o tap.png
 p4shot: COM4 at 115200 baud
-  receiving... 100%  (104355 bytes)
-saved settings.png (1024x600 RGB565, 9.2 s)
+  receiving... 100%  (28922 bytes)
+saved tap.png (1024x600 RGB565, 2.6 s)
 ```
+
+![Screenshot of the CrowPanel example after a tap at 450, 200](docs/crowpanel-test-pattern.png)
+
+*A real capture from the CrowPanel example: color bars, and the white square
+drawn where the PC tapped.*
 
 ## Contents
 
@@ -417,6 +422,7 @@ Firmware from before this library (the CrowPanel bench firmware) sends
 | The screenshot is very slow | `poll()` isn't called often enough, or the UART transmit buffer is tiny. Call `Serial.setTxBufferSize(16384)` before `Serial.begin()`. |
 | `ERR busy` | A `shot` arrived while the previous one was still being sent. Wait for it to finish. |
 | The picture tears even with `snapshot` on | There wasn't enough free PSRAM for the copy, so the live buffer was sent. Free some PSRAM, or accept tearing. |
+| The first command right after flashing gets no answer | Opening the port can reset some boards, so they miss the first command while they boot. `p4shot` resends a command once if nothing comes back within 2 s, which covers this. |
 | The board resets when `p4shot` starts | Your USB-serial adapter may pulse reset on open regardless of DTR/RTS. Some Linux drivers do this; try `stty -F /dev/ttyUSB0 -hupcl` once. |
 | Colors are wrong (red and blue swapped) | Use `--swap-rb`, and check that `cfg.format` matches the panel's pixel format. |
 | The picture is garbled or sheared | `width`/`height` don't match the panel, or the format is wrong (RGB565 vs RGB888). |
@@ -427,7 +433,9 @@ Firmware from before this library (the CrowPanel bench firmware) sends
 
 | Board | Chip | Panel | Format | Link | Result |
 | --- | --- | --- | --- | --- | --- |
-| Elecrow CrowPanel Advanced 10.1" | ESP32-P4 rev 1.3 | EK79007, 1024x600, 2-lane MIPI-DSI | RGB565 | CH340, 115200 baud | Works: screenshots and taps |
+| Elecrow CrowPanel Advanced 10.1" | ESP32-P4 rev 1.3 | EK79007, 1024x600, 2-lane MIPI-DSI | RGB565 | CH340, 115200 baud | Works, in both loop and task mode: screenshots (test pattern, 29 KB, 2.6 s at full link speed), taps, and a tap during a capture (it took effect at once, the picture stayed clean, the reply followed `END`) |
+
+Tested 2026-12-13 with Arduino-ESP32 3.x from pioarduino 55.03.35.
 
 RGB888 and the ESP-IDF component path build but have not been tried on hardware
 yet. Reports for other boards are welcome: open an issue or a pull request that
