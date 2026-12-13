@@ -20,10 +20,11 @@ p4shot: COM4 at 115200 baud
 saved tap.png (1024x600 RGB565, 2.6 s)
 ```
 
-![Screenshot of the CrowPanel example after a tap at 450, 200](docs/crowpanel-test-pattern.png)
+![Screenshot of the CrowPanel example with four white squares from taps](docs/crowpanel-test-pattern.png)
 
-*A real capture from the CrowPanel example: color bars, and the white square
-drawn where the PC tapped.*
+*A real capture from the CrowPanel example: color bars, and a white square for
+each tap the PC sent. The bottom-left square came from a tap sent while the
+previous screenshot was still being transferred.*
 
 ## Contents
 
