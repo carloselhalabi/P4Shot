@@ -48,6 +48,10 @@ static void onTap(void*, uint16_t x, uint16_t y, uint16_t) {
 }
 
 void setup() {
+  // A big transmit buffer lets P4Shot hand over a screenshot in pieces
+  // without waiting, while the UART sends it in the background.
+  // (Must be called before Serial.begin().)
+  Serial.setTxBufferSize(16384);
   Serial.begin(115200);
   delay(200);
   Serial.println("P4Shot test pattern (CrowPanel Advanced 10.1\")");
@@ -69,6 +73,7 @@ void setup() {
 }
 
 void loop() {
-  shot.poll();
+  shot.poll();   // reads commands, and sends the next piece of a screenshot
+  // ... your own work (LVGL, touch, sensors) keeps running during a screenshot ...
   delay(5);
 }

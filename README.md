@@ -25,6 +25,7 @@ saved settings.png (1024x600 RGB565, 9.2 s)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Firmware quick start](#firmware-quick-start)
+- [Non-blocking capture](#non-blocking-capture)
 - [Using it with LVGL](#using-it-with-lvgl)
 - [The PC tool](#the-pc-tool)
 - [Environment variables](#environment-variables)
@@ -99,6 +100,7 @@ P4Shot shot;
 esp_lcd_panel_handle_t panel;   // created by your screen setup code
 
 void setup() {
+  Serial.setTxBufferSize(16384);   // before begin(): lets screenshots go out in the background
   Serial.begin(115200);
   // ... start your screen here, so that `panel` is valid ...
 
@@ -111,8 +113,8 @@ void setup() {
 }
 
 void loop() {
-  shot.poll();       // reads commands from Serial and answers them
-  // ... the rest of your loop ...
+  shot.poll();       // reads commands, sends the next piece of a screenshot
+  // ... the rest of your loop: it keeps running during a screenshot ...
 }
 ```
 
@@ -137,23 +139,69 @@ if (!shot.handleLine(line)) {
 }
 ```
 
-Or keep `poll()` and receive the other lines with `shot.onOtherLine(fn)`.
+If you do that, call `shot.update()` every loop so a screenshot in progress keeps
+going. Or keep `poll()` and receive the other lines with `shot.onOtherLine(fn)`.
 
 **ESP-IDF:** pass a write function instead of a Stream, and feed it the bytes you
 receive:
 
 ```cpp
 static size_t usbWrite(void*, const uint8_t* d, size_t n) {
-  return usb_serial_jtag_write_bytes(d, n, portMAX_DELAY);
+  return usb_serial_jtag_write_bytes(d, n, pdMS_TO_TICKS(20));
 }
 
 P4Shot shot;
 shot.begin(cfg, usbWrite);
-// in your receive task:
+// in your task's loop:
 uint8_t buf[64];
-int n = usb_serial_jtag_read_bytes(buf, sizeof buf, pdMS_TO_TICKS(20));
+int n = usb_serial_jtag_read_bytes(buf, sizeof buf, 0);
 if (n > 0) shot.feed(buf, n);
+shot.update();   // sends the next piece of a screenshot in progress
 ```
+
+## Non-blocking capture
+
+A screenshot takes seconds to send over a serial link, so P4Shot never sends it
+in one go. When the `shot` command arrives:
+
+1. It copies the frame buffer into PSRAM (`cfg.snapshot`, on by default). This
+   takes a few milliseconds and gives you one clean frame, even if the screen
+   changes during the transfer. It needs `width x height x bytes per pixel` of
+   free PSRAM, for example 1.2 MB for 1024x600 RGB565. If that much isn't free,
+   it sends the live frame buffer instead, which can tear if the screen changes.
+2. Each `poll()` (or `update()`) call then encodes and sends the next piece and
+   returns. It sends only what the port can take without waiting (Arduino
+   streams report this with `availableForWrite()`), and at most
+   `cfg.maxBytesPerUpdate` bytes (default 1024).
+
+So your `loop()`, LVGL and touch keep working during the transfer. Taps sent
+during a screenshot take effect at once.
+
+To get the most out of it:
+
+- **Give the UART a big transmit buffer:** call `Serial.setTxBufferSize(16384)`
+  before `Serial.begin()`. P4Shot then drops a piece into the buffer and returns
+  immediately, and the driver sends it in the background. With the default tiny
+  buffer it still works, but moves fewer bytes per loop, so the transfer is slower.
+- **Call `poll()` often:** the transfer only moves forward when you call it. At
+  115200 baud, calling it every 5 to 10 ms is plenty.
+- **Don't print to the same port during a screenshot.** Anything else written
+  there lands in the middle of the picture data and corrupts it. Check
+  `shot.busy()` before logging, or log to another port:
+
+  ```cpp
+  if (!shot.busy()) Serial.println("status: ok");
+  ```
+
+  P4Shot's own replies (`TAP`, `info`, errors) are held back until the picture
+  is finished.
+- **Without a space function** (ESP-IDF with only a `WriteFn`), each `update()`
+  may wait until up to `maxBytesPerUpdate` bytes are written. At 115200 baud,
+  1024 bytes take about 90 ms, so lower it (for example to 128) if your loop
+  must stay snappy, or pass a `WriteSpaceFn` to `begin()`.
+
+`sendScreenshot()` is still there if you want the old behavior: it sends the
+whole picture before returning, and your loop and touch stop meanwhile.
 
 ## Using it with LVGL
 
@@ -247,9 +295,9 @@ PowerShell: `$env:P4SHOT_PORT = "COM4"`. Bash: `export P4SHOT_PORT=/dev/ttyUSB0`
     Check what your USB-serial chip handles reliably.
   - Use native USB (USB Serial/JTAG or USB CDC). The baud setting is ignored there
     and transfers run at USB speed.
-- **The board is busy while sending.** `sendScreenshot()` blocks until the last
-  byte is written, so your loop and the UI pause for the transfer. The frame
-  buffer can change while it is read, so animations can tear in the picture.
+- **The board keeps running while sending.** See
+  [Non-blocking capture](#non-blocking-capture). Just keep other output off the
+  port until `shot.busy()` is false.
 
 ## Protocol
 
@@ -262,9 +310,13 @@ log output and commands.
 | `shot` | `SHOT <w> <h> <format>\n`, then the pixel data, then `\nEND\n` |
 | `tap <x> <y> [ms]` | `TAP <x> <y> <ms>\n`. A pretend touch is reported at x, y for ms milliseconds (default 150, max 60000). |
 | `info` | `P4SHOT <version> <w> <h> <format>\n` |
-| a bad request | `ERR <reason>\n`, such as `ERR no frame buffer` |
+| a bad request | `ERR <reason>\n`, such as `ERR no frame buffer`, or `ERR busy` for `shot` while one is being sent |
 
 The command words `shot`, `tap` and `info` can be changed in `Config`.
+
+Commands that arrive while a screenshot is being sent are handled at once (a tap
+starts immediately), but their replies are sent after `END`, so they never mix
+with the pixel data.
 
 **Pixel data.** `<format>` is `RGB565` or `RGB888`. Pixels are sent row by row
 from the top left, as runs:
@@ -301,6 +353,8 @@ Firmware from before this library (the CrowPanel bench firmware) sends
 | `frameBuffer` | Instead of `dpiPanel`: a fixed frame buffer address. |
 | `getFrameBuffer`, `frameBufferCtx` | Instead of either: a function that returns the frame buffer to read. |
 | `shotCommand`, `tapCommand`, `infoCommand` | Command words. Defaults `shot`, `tap`, `info`. |
+| `snapshot` | Copy the frame to PSRAM before sending, for a clean picture. Default true. |
+| `maxBytesPerUpdate` | Most bytes sent per `poll()`/`update()` call. Default 1024. |
 | `defaultTapMs` | Tap length when the PC gives none. Default 150. |
 
 `P4Shot` methods:
@@ -308,11 +362,14 @@ Firmware from before this library (the CrowPanel bench firmware) sends
 | Method | What it does |
 | --- | --- |
 | `begin(cfg, stream)` | Arduino: answer on this Stream. Returns false if the size is missing. |
-| `begin(cfg, writeFn, ctx)` | Any framework: answer through this function. |
-| `poll()` | Arduino: read and handle waiting bytes from the Stream. |
+| `begin(cfg, writeFn, ctx, spaceFn)` | Any framework: answer through this function. `spaceFn` (optional) says how many bytes it can take without waiting. |
+| `poll()` | Arduino: read and handle waiting bytes from the Stream, then `update()`. Returns quickly. |
+| `update()` | Send the next piece of a screenshot in progress. `poll()` calls it for you. |
 | `feed(data, len)`, `feed(c)` | Hand over received bytes yourself. |
 | `handleLine(line)` | Handle one line. Returns true if it was a P4Shot command. |
-| `sendScreenshot()` | Send a screenshot now (for example on a button press). |
+| `startScreenshot()` | Start a screenshot from your own code (for example on a button press); `poll()`/`update()` sends it. |
+| `sendScreenshot()` | Send a whole screenshot before returning. Blocks your loop: prefer `startScreenshot()`. |
+| `busy()` | True while a screenshot is being sent. Don't print to the port meanwhile. |
 | `onTap(fn, ctx)` | Called with x, y and ms when the PC taps. |
 | `tapActive(x, y)` | True while a pretend tap is in progress. |
 | `onOtherLine(fn, ctx)` | Receives lines that are not P4Shot commands. |
@@ -327,7 +384,10 @@ Firmware from before this library (the CrowPanel bench firmware) sends
 | `no SHOT reply from the board` | The firmware doesn't call `shot.poll()` (or `handleLine`), the baud rate differs, the command words were changed, or the board is stuck. Try `--info`. Open a serial monitor and type `shot` to see what the board does. |
 | `board says: ERR no frame buffer` | `dpiPanel` is not set, or the screen failed to start. |
 | `the board stopped sending in the middle of the picture` | The link dropped bytes or the board rebooted. Try a lower baud rate, another cable, a longer `--timeout`. |
-| `pixel data runs past the end of the screen` | Bytes were lost or corrupted on the way. Same fixes as above. Also check that nothing else prints to the same port during a screenshot (log output from another task). |
+| `pixel data runs past the end of the screen` | Something else printed to the port during the screenshot (your own `Serial.print`, ESP-IDF log output, another task). Guard it with `if (!shot.busy())` or log to another port. Otherwise bytes were lost on the way: try a lower baud rate or another cable. |
+| The screenshot is very slow | `poll()` isn't called often enough, or the UART transmit buffer is tiny. Call `Serial.setTxBufferSize(16384)` before `Serial.begin()`. |
+| `ERR busy` | A `shot` arrived while the previous one was still being sent. Wait for it to finish. |
+| The picture tears even with `snapshot` on | There wasn't enough free PSRAM for the copy, so the live buffer was sent. Free some PSRAM, or accept tearing. |
 | The board resets when `p4shot` starts | Your USB-serial adapter may pulse reset on open regardless of DTR/RTS. Some Linux drivers do this; try `stty -F /dev/ttyUSB0 -hupcl` once. |
 | Colors are wrong (red and blue swapped) | Use `--swap-rb`, and check that `cfg.format` matches the panel's pixel format. |
 | The picture is garbled or sheared | `width`/`height` don't match the panel, or the format is wrong (RGB565 vs RGB888). |

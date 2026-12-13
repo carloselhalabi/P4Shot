@@ -11,6 +11,10 @@ All notable changes to this project are listed here. The format follows
   and ESP-IDF (as a component).
 - Screenshots of the esp_lcd DPI frame buffer, RGB565 and RGB888, run-length
   encoded. A frame buffer pointer or callback can be used instead of a DPI panel.
+- Non-blocking capture: the frame is copied to PSRAM, then sent a piece at a
+  time from `poll()`/`update()`, so the loop, LVGL and touch keep running.
+  Replies that arrive meanwhile are held until the picture ends.
+  `sendScreenshot()` keeps the blocking behavior for those who want it.
 - Pretend taps from the PC (`tap X Y [ms]`), with a plain callback or the
   `P4Shot_lvgl.h` helper for LVGL 8/9.
 - `info` command and configurable command words.
