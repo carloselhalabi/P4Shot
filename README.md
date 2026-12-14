@@ -317,13 +317,16 @@ PowerShell: `$env:P4SHOT_PORT = "COM4"`. Bash: `export P4SHOT_PORT=/dev/ttyUSB0`
 - **One program per port.** Close the Arduino serial monitor, `pio device monitor`
   or any other terminal before running `p4shot`.
 - **Speed.** The transfer time is set by the link. At 115200 baud a serial link
-  moves about 11.5 KB/s. Run-length encoding makes flat UI areas very small, so a
-  typical 1024x600 UI takes about 9 to 14 s, while a photo-like screen can take much
-  longer (worst case about 3.7 MB for 1024x600 RGB565, over 5 minutes). Faster
-  options:
+  moves about 11.5 KB/s, so the time is roughly the encoded size divided by
+  11.5 KB/s. Run-length encoding makes flat UI areas very small: the CrowPanel
+  test pattern (1024x600) encodes to 29 KB and was measured at 2.6 s. Busier
+  screens with gradients, photos or anti-aliased text encode larger and take
+  longer, up to about 3.7 MB for 1024x600 RGB565 in the worst case (over
+  5 minutes). The PC tool prints the byte count and the time of every capture.
+  Faster options:
   - Raise the baud rate on both sides (`Serial.begin(460800)` and `-b 460800`,
-    or `P4SHOT_BAUD=460800`). That is four times faster, so a capture that takes
-    about 14 s at 115200 drops to about 3 to 4 s. Check what your USB-serial chip
+    or `P4SHOT_BAUD=460800`). That moves bytes four times faster, so every
+    capture takes about a quarter of the time. Check what your USB-serial chip
     handles reliably: the CH340 on the CrowPanel works at 460800 but drops bytes
     at 921600.
   - Use native USB (USB Serial/JTAG or USB CDC). The baud setting is ignored there
